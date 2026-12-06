@@ -114,6 +114,7 @@ final class Configuration
 
     // configuration for pseudo identifier (composite identifiers):
     private bool $useEntireOpposingAddress;
+    private bool $enableBankingReauthorizeBeforeFetch = false;
     private int $version;
 
     // configuration for utf-8
@@ -232,6 +233,7 @@ final class Configuration
         // camt settings
         $object->groupedTransactionHandling  = $data['grouped_transaction_handling'] ?? 'single';
         $object->useEntireOpposingAddress    = $data['use_entire_opposing_address'] ?? false;
+        $object->enableBankingReauthorizeBeforeFetch = filter_var($data['enable_banking_reauthorize_before_fetch'] ?? false, FILTER_VALIDATE_BOOL);
 
         // other settings (are not in v1 anyway)
         $object->dateRange                   = $data['date_range'] ?? 'all';
@@ -403,6 +405,7 @@ final class Configuration
         // camt
         $object->groupedTransactionHandling  = $array['grouped_transaction_handling'] ?? 'single';
         $object->useEntireOpposingAddress    = $array['use_entire_opposing_address'] ?? false;
+        $object->enableBankingReauthorizeBeforeFetch = filter_var($array['enable_banking_reauthorize_before_fetch'] ?? false, FILTER_VALIDATE_BOOL);
 
         // nordigen information:
         $object->nordigenCountry             = $array['nordigen_country'] ?? '';
@@ -569,6 +572,7 @@ final class Configuration
 
         $object->groupedTransactionHandling  = $array['grouped_transaction_handling'] ?? 'single';
         $object->useEntireOpposingAddress    = $array['use_entire_opposing_address'] ?? false;
+        $object->enableBankingReauthorizeBeforeFetch = filter_var($array['enable_banking_reauthorize_before_fetch'] ?? false, FILTER_VALIDATE_BOOL);
 
         // spectre + nordigen
         $object->accounts                    = $array['accounts'] ?? [];
@@ -1069,6 +1073,11 @@ final class Configuration
         return $this->useEntireOpposingAddress;
     }
 
+    public function isEnableBankingReauthorizeBeforeFetch(): bool
+    {
+        return $this->enableBankingReauthorizeBeforeFetch;
+    }
+
     public function isWebhooks(): bool
     {
         return $this->webhooks;
@@ -1154,6 +1163,7 @@ final class Configuration
             'enable_banking_bank'          => $this->enableBankingBank,
             'enable_banking_auth_id'       => $this->enableBankingAuthId,
             'enable_banking_sessions'      => $this->enableBankingSessions,
+            'enable_banking_reauthorize_before_fetch' => $this->enableBankingReauthorizeBeforeFetch,
 
             // utf8
             'conversion'                   => $this->conversion,
@@ -1205,6 +1215,7 @@ final class Configuration
         $this->conversion                  = $request['conversion'];
         $this->groupedTransactionHandling  = $request['grouped_transaction_handling'];
         $this->useEntireOpposingAddress    = $request['use_entire_opposing_address'];
+        $this->enableBankingReauthorizeBeforeFetch = $request['enable_banking_reauthorize_before_fetch'] ?? false;
         $this->newAccounts                 = $request['to_create'];
         $this->accounts                    = $request['to_import_from'];
 

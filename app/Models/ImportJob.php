@@ -58,6 +58,8 @@ final class ImportJob implements Arrayable
     public ConversionStatus $conversionStatus;
     public string $identifier;
     public SubmissionStatus $submissionStatus;
+    /** @var array{state_hash: string, browser_hash: string, status: string, expires_at: int, resume: 'conversion', selected: array<array-key, array{destination: int, identities: list<string>}>, error?: string}|null */
+    public ?array $enableBankingReauthorization       = null;
     private array              $applicationAccounts   = [];
     private array              $authenticationDetails = [];
     private ?Configuration $configuration             = null;
@@ -113,6 +115,7 @@ final class ImportJob implements Arrayable
         $importJob->importableFileString  = $array['importable_file_string'];
         $importJob->authenticationDetails = $array['authentication_details'];
         $importJob->sophtronInstitutions  = $array['sophtron_institutions'];
+        $importJob->enableBankingReauthorization = $array['enable_banking_reauthorization'] ?? null;
 
         // only create configuration object when there is configuration to be parsed.
         $importJob->configuration         = null;
@@ -206,6 +209,7 @@ final class ImportJob implements Arrayable
             'converted_transactions' => $this->convertedTransactions,
             'application_accounts'   => $applicationAccounts,
             'service_accounts'       => $serviceAccounts,
+            'enable_banking_reauthorization' => $this->enableBankingReauthorization,
             'currencies'             => $this->currencies,
         ];
     }

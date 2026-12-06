@@ -145,6 +145,9 @@ final class TransactionProcessor
                 $transactions = $request->get();
                 Log::debug(sprintf('TransactionsResponse: count %d transaction(s)', count($transactions)));
             } catch (ImporterHttpException $e) {
+                if ($this->configuration->isEnableBankingReauthorizeBeforeFetch()) {
+                    throw new ImporterErrorException($e->getMessage(), 0, $e);
+                }
                 Log::error(sprintf('[a] Enable Banking API error: %s', $e->getMessage()));
                 $this->importJob->conversionStatus->addError(0, e($e->getMessage()));
                 $return[$accountUid] = [];

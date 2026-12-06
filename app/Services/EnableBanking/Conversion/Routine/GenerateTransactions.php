@@ -175,7 +175,7 @@ final class GenerateTransactions
             $return['transactions'][$index]['amount'] = Steam::positive($return['transactions'][$index]['amount']);
         }
 
-        Log::debug(sprintf('[%s] Parsed Enable Banking transaction "%s".', config('importer.version'), $entry->getTransactionId()), $return);
+        Log::debug('Parsed an Enable Banking transaction.');
 
         return $return;
     }

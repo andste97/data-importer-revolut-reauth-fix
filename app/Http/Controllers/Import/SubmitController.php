@@ -28,6 +28,7 @@ use App\Exceptions\ImporterErrorException;
 use App\Http\Controllers\Controller;
 use App\Jobs\ProcessImportSubmissionJob;
 use App\Repository\ImportJob\ImportJobRepository;
+use App\Services\EnableBanking\Reauthorization;
 use App\Services\Shared\Authentication\SecretManager;
 use App\Services\Shared\Import\Status\SubmissionStatus;
 use Illuminate\Http\JsonResponse;
@@ -65,7 +66,9 @@ final class SubmitController extends Controller
         }
 
         // The step immediately preceding submit (008) is always convert (007)
-        $jobBackUrl = route('data-conversion.index', [$identifier]);
+        $jobBackUrl = Reauthorization::completed($importJob)
+            ? route('new-import.index', [$flow])
+            : route('data-conversion.index', [$identifier]);
 
         // validate flow
         $enabled    = config(sprintf('importer.providers.%s.enabled', $flow));
@@ -82,6 +85,10 @@ final class SubmitController extends Controller
     {
         Log::debug(sprintf('Now at %s', __METHOD__));
         $importJob   = $this->repository->find($identifier);
+        abort_if(Reauthorization::isRequired($importJob)
+            && (!Reauthorization::completed($importJob) || 'ready_for_submission' !== $importJob->getState()),
+            409, 'Complete the Enable Banking download and mapping review before starting submission.'
+        );
 
         // Retrieve authentication credentials for job
         $accessToken = SecretManager::getAccessToken();

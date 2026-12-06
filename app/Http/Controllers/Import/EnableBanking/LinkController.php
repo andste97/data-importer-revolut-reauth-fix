@@ -27,13 +27,9 @@ namespace App\Http\Controllers\Import\EnableBanking;
 use App\Exceptions\ImporterHttpException;
 use App\Http\Controllers\Controller;
 use App\Repository\ImportJob\ImportJobRepository;
+use App\Services\EnableBanking\Authorization;
 use App\Services\EnableBanking\Model\Account;
-use App\Services\EnableBanking\Request\GetASPSPsRequest;
-use App\Services\EnableBanking\Request\PostAuthRequest;
-use App\Services\EnableBanking\Request\PostSessionRequest;
-use App\Services\EnableBanking\Response\ASPSPsResponse;
-use App\Services\EnableBanking\Response\AuthResponse;
-use App\Services\EnableBanking\Response\SessionResponse;
+use App\Services\EnableBanking\Reauthorization;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -45,11 +41,9 @@ use Illuminate\Support\Facades\Log;
  */
 final class LinkController extends Controller
 {
-    private const int CONSENT_SAFETY_MARGIN = 86_400;
-
     private ImportJobRepository $repository;
 
-    public function __construct()
+    public function __construct(private readonly Authorization $authorization, private readonly Reauthorization $reauthorization)
     {
         parent::__construct();
         $this->repository = new ImportJobRepository();
@@ -66,6 +60,7 @@ final class LinkController extends Controller
 
         $importJob     = $this->repository->find($identifier);
         $configuration = $importJob->getConfiguration();
+        abort_if(null !== $importJob->enableBankingReauthorization, 409, 'Use the import configuration to reauthorize Enable Banking.');
 
         if ('' === $configuration->getEnableBankingBank()) {
             Log::debug('Return back to selection because bank is not set');
@@ -73,24 +68,7 @@ final class LinkController extends Controller
             return redirect()->route('eb-select-bank.index', [$identifier]);
         }
 
-        $url           = config('eb.url');
-        $callbackUrl   = route('eb-connect.callback');
-
-        Log::debug(sprintf('Enable Banking redirect URL: %s', $callbackUrl));
-
-        $request       = new PostAuthRequest($url);
-        $request->setTimeOut(config('importer.connection.timeout'));
-        $request->setAspsp($configuration->getEnableBankingBank());
-        $request->setCountry($configuration->getEnableBankingCountry());
-        $request->setState($identifier);
-        $request->setRedirectUrl($callbackUrl);
-        $request->setValidUntil($this->consentValidUntil($url, $configuration->getEnableBankingCountry(), $configuration->getEnableBankingBank()));
-
-        /** @var AuthResponse $response */
-        $response      = $request->post();
-
-        Log::debug(sprintf('Got auth URL: %s', $response->url));
-        Log::debug(sprintf('Auth ID: %s', $response->authId));
+        $response = $this->authorization->start($configuration, $identifier);
 
         // Save the auth ID for the callback
         $configuration->setEnableBankingAuthId($response->authId);
@@ -109,23 +87,22 @@ final class LinkController extends Controller
     {
         Log::debug(sprintf('Now at %s', __METHOD__));
 
-        $code             = trim((string) $request->get('code'));
-        $identifier       = trim((string) $request->get('state'));
-        Log::debug(sprintf('Authorization code: %s', $code));
-        Log::debug(sprintf('State (identifier): %s', $identifier));
-
-        if ('' === $code) {
-            $error = $request->get('error', 'Unknown error');
-
-            throw new ImporterHttpException(sprintf('Enable Banking authorization failed: %s', $error));
+        $state = $request->query('state');
+        if (!is_string($state) || '' === trim($state)) {
+            abort(400, 'Enable Banking callback missing state parameter.');
+        }
+        if (str_starts_with($state, Reauthorization::STATE_PREFIX)) {
+            return $this->reauthorization->callback($request, $state);
         }
 
-        if ('' === $identifier) {
-            throw new ImporterHttpException('Enable Banking callback missing state parameter');
+        $code = $request->query('code');
+        if (!is_string($code) || '' === trim($code) || null !== $request->query('error')) {
+            throw new ImporterHttpException('Enable Banking authorization failed or was cancelled.');
         }
-
+        $identifier       = trim($state);
         $importJob        = $this->repository->find($identifier);
         $configuration    = $importJob->getConfiguration();
+        abort_if(null !== $importJob->enableBankingReauthorization, 400, 'Invalid state for Enable Banking reauthorization.');
 
         // Check if we already have a session and accounts (e.g., user refreshed the callback page)
         $existingSessions = $configuration->getEnableBankingSessions();
@@ -137,33 +114,22 @@ final class LinkController extends Controller
         }
 
         // Exchange the code for a session
-        $url              = config('eb.url');
-        $sessionRequest   = new PostSessionRequest($url, $code);
-        $sessionRequest->setTimeOut(config('importer.connection.timeout'));
-
         try {
-            /** @var SessionResponse $sessionResponse */
-            $sessionResponse = $sessionRequest->post();
+            $sessionResponse = $this->authorization->exchange($code);
         } catch (ImporterHttpException $e) {
-            // Handle "already authorized" error gracefully
             if (str_contains($e->getMessage(), 'ALREADY_AUTHORIZED')) {
-                Log::warning('Session already authorized, redirecting to configuration.');
+                Log::warning('Enable Banking reported that the authorization code has already been used.');
 
-                // If we have existing sessions, just redirect
-                if (count($existingSessions) > 0) {
-                    return redirect(route('configure-import.index', [$identifier]));
-                }
+                $route = [] === $existingSessions ? 'eb-select-bank.index' : 'configure-import.index';
 
-                // Otherwise, redirect back to bank selection to start fresh
-                return redirect(route('eb-select-bank.index', [$identifier]))->withErrors([
-                    'The authorization code has already been used. Please try connecting again.',
+                return redirect()->route($route, [$identifier, 'do_not_skip' => 'true'])->withErrors([
+                    'enable_banking' => 'The authorization code has already been used. Please try connecting again.',
                 ]);
             }
 
             throw $e;
         }
 
-        Log::debug(sprintf('Got session ID: %s', $sessionResponse->sessionId));
         Log::debug(sprintf('Got %d accounts from session response', count($sessionResponse->accounts)));
 
         // Save the session ID
@@ -184,31 +150,5 @@ final class LinkController extends Controller
         $this->repository->saveToDisk($importJob);
 
         return redirect(route('configure-import.index', [$identifier]));
-    }
-
-    /**
-     * @throws ImporterHttpException
-     */
-    private function consentValidUntil(string $url, string $country, string $bankName): ?int
-    {
-        $banksRequest = new GetASPSPsRequest($url, $country);
-        $banksRequest->setTimeOut(config('importer.connection.timeout'));
-
-        try {
-            /** @var ASPSPsResponse $banks */
-            $banks = $banksRequest->get();
-            foreach ($banks as $bank) {
-                if ($bank->name === $bankName) {
-                    return now()->getTimestamp() + $bank->maximumConsentValidity - self::CONSENT_SAFETY_MARGIN;
-                }
-            }
-        } catch (ImporterHttpException $e) {
-            Log::error(sprintf('Failed to retrieve banks for country "%s": %s', $country, $e->getMessage()));
-
-            return null;
-        }
-        Log::warning(sprintf('Bank "%s" not found in %s, using the default consent validity.', $bankName, $country));
-
-        return null;
     }
 }

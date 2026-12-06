@@ -39,6 +39,7 @@ final class Account
     private string $displayName         = '';
     private string $iban                = '';
     private string $identificationHash  = '';
+    private bool   $bankIdentificationHash = false;
     private string $otherIdentification = '';
     private string $otherScheme         = ''; // API: cash_account_type (CACC, CARD, CASH, LOAN, OTHR, SVGS)
     private string $ownerName           = '';
@@ -50,11 +51,15 @@ final class Account
 
     public static function fromArray(array $array): self
     {
+        if (self::class === ($array['class'] ?? null)) {
+            return self::fromLocalArray($array);
+        }
         // Log::debug('Called fromArray for EB', $array);
         $account                     = new self();
         $account->uid                = $array['uid'] ?? $array['account_uid'] ?? '';
         // account identification has is the super unique identifier.
         $account->identificationHash = $array['identification_hash'] ?? '';
+        $account->bankIdentificationHash = '' !== trim($account->identificationHash);
 
         // Handle account_id structure per API spec
         // account_id can have: iban, other (with identification and scheme_name)
@@ -92,14 +97,11 @@ final class Account
 
         if ('' === $account->identificationHash) {
             Log::warning('Identification hash is empty, generate one.');
-            $account->identificationHash = hash('sha256', json_encode($account->toArray()));
+            $legacyIdentity = $account->toArray();
+            unset($legacyIdentity['bank_identification_hash']);
+            $account->identificationHash = hash('sha256', json_encode($legacyIdentity));
         }
-        // hash it again because it's a very annoying value to handle.
-        // this works because this method is always called from a fresh EB connection.
-        if (!array_key_exists('class', $array)) {
-            $account->identificationHash = hash('sha256', $account->identificationHash);
-            Log::debug(sprintf('Account identification hash is now: %s', $account->identificationHash));
-        }
+        $account->identificationHash = hash('sha256', $account->identificationHash);
 
         return $account;
     }
@@ -114,6 +116,7 @@ final class Account
         return [
             'class'                => self::class,
             'identification_hash'  => $this->identificationHash,
+            'bank_identification_hash' => $this->bankIdentificationHash,
             'uid'                  => $this->uid,
             'iban'                 => $this->iban,
             'bban'                 => $this->bban,
@@ -134,6 +137,7 @@ final class Account
     {
         $account                      = new self();
         $account->identificationHash  = $array['identification_hash'] ?? '';
+        $account->bankIdentificationHash = $array['bank_identification_hash'] ?? ('' !== $account->identificationHash);
         $account->uid                 = $array['uid'] ?? '';
         $account->iban                = $array['iban'] ?? '';
         $account->bban                = $array['bban'] ?? '';
@@ -246,6 +250,11 @@ final class Account
     public function getIdentificationHash(): string
     {
         return $this->identificationHash;
+    }
+
+    public function hasBankIdentificationHash(): bool
+    {
+        return $this->bankIdentificationHash;
     }
 
     public function getIdentifier(): string

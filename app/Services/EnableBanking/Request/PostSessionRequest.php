@@ -29,6 +29,7 @@ use App\Services\EnableBanking\Response\SessionResponse;
 use App\Services\Shared\Response\Response;
 use Illuminate\Support\Facades\Log;
 use Safe\Exceptions\FilesystemException;
+use SensitiveParameter;
 
 /**
  * Class PostSessionRequest
@@ -39,7 +40,7 @@ final class PostSessionRequest extends Request
     private string $code;
     private string $fakeDataPath = '';
 
-    public function __construct(string $url, string $code)
+    public function __construct(string $url, #[SensitiveParameter] string $code)
     {
         $this->setBase($url);
         $this->setUrl('sessions');
@@ -89,8 +90,6 @@ final class PostSessionRequest extends Request
                 Log::error(sprintf('Could not store fake data: %s', $e->getMessage()));
             }
         }
-
-        Log::debug('Enable Banking POST /sessions response:', $json);
 
         return SessionResponse::fromArray($json);
     }

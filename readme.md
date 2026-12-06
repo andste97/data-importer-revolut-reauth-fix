@@ -63,6 +63,14 @@ This application is for people who want to track their finances, keep an eye on 
 
 Many more features are listed in the [documentation](https://docs.firefly-iii.org/).
 
+### Enable Banking: reauthorize before fetching
+
+For a historical Revolut import, select your accounts and their existing Firefly III destinations, then save the import configuration with **Reauthorize, then fetch** checked. Approve the new connection in Revolut. The importer starts downloading immediately after approval and takes you to mapping (if enabled) or submission review. It does not submit transactions automatically.
+
+Revolut may only make the requested history available for about five minutes after approval. Fresh approval does not guarantee complete history, and some pages may not finish in that window. The importer keeps your date range, selected accounts, destination mappings, and duplicate-detection settings. If a selected account cannot be matched uniquely, the import stops; review your mappings or start a new import to map the accounts from a new connection.
+
+The JSON option is `enable_banking_reauthorize_before_fetch` and defaults to `false`. It requires the web configuration form and interactive bank approval; CLI, autoimport, and autoupload reject configurations with the option enabled. Build and deploy the importer from this fork with its frontend assets. Adding the field to JSON does not enable the feature in a stock importer image.
+
 ## Contributing
 
 You can contact me at [james@firefly-iii.org](mailto:james@firefly-iii.org), you may open an issue in the [main repository](https://github.com/firefly-iii/firefly-iii) or contact me through [gitter](https://gitter.im/firefly-iii/firefly-iii) and [Mastodon](https://fosstodon.org/@ff3).

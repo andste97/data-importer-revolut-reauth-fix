@@ -87,6 +87,7 @@ final class ConfigurationPostRequest extends Request
             'skip_form'                     => $this->convertBoolean($this->get('skip_form')),
             'add_import_tag'                => $this->convertBoolean($this->get('add_import_tag')),
             'pending_transactions'          => $this->convertBoolean($this->get('pending_transactions')),
+            'enable_banking_reauthorize_before_fetch' => $this->boolean('enable_banking_reauthorize_before_fetch'),
             'custom_tag'                    => $this->convertToString('custom_tag'),
 
             // duplicate detection:
@@ -224,6 +225,7 @@ final class ConfigurationPostRequest extends Request
             // camt
             'grouped_transaction_handling'  => 'in:single,group,split',
             'use_entire_opposing_address'   => ['numeric', 'between:0,1'],
+            'enable_banking_reauthorize_before_fetch' => ['boolean'],
         ];
     }
 

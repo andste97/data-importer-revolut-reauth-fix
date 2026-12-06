@@ -30,6 +30,8 @@ use App\Http\Request\ConfigurationPostRequest;
 use App\Models\ImportJob;
 use App\Repository\ImportJob\ImportJobRepository;
 use App\Services\CSV\Converter\Date;
+use App\Services\EnableBanking\Reauthorization;
+use App\Services\Shared\Conversion\ConversionStatus;
 use App\Services\Shared\Model\ImportServiceAccount;
 use App\Support\Internal\CollectsAccounts;
 use App\Support\Internal\MergesAccountLists;
@@ -49,7 +51,7 @@ final class ConfigurationController extends Controller
     /**
      * StartController constructor.
      */
-    public function __construct()
+    public function __construct(private readonly Reauthorization $reauthorization)
     {
         parent::__construct();
         app('view')->share('pageTitle', 'Configuration');
@@ -136,13 +138,15 @@ final class ConfigurationController extends Controller
                 return redirect()->route('new-import.index', [$flow])->withErrors($messages);
             }
         }
-        $importJob->setInitialized(true);
-        $this->repository->saveToDisk($importJob);
+        if (!$importJob->isInitialized()) {
+            $importJob->setInitialized(true);
+            $this->repository->saveToDisk($importJob);
+        }
 
         // if configuration says to skip this configuration step, skip it:
         $configuration       = $importJob->getConfiguration();
         $doNotSkip           = 'true' === $request->input('do_not_skip');
-        if (true === $configuration->isSkipForm() && false === $doNotSkip) {
+        if ($configuration->isSkipForm() && !$doNotSkip && !Reauthorization::isRequired($importJob)) {
             // FIXME must also skip roles and mapping.
             $redirect = $this->redirectToNextstep($importJob);
 
@@ -231,12 +235,41 @@ final class ConfigurationController extends Controller
     {
         Log::debug(sprintf('Now running %s', __METHOD__));
 
-        // this creates a whole new configuration object. Not OK. Only need to update the necessary fields in the CURRENT request.
         $importJob     = $this->repository->find($identifier);
+        if ('eb' !== $importJob->getFlow()) {
+            return $this->saveConfiguration($request, $importJob);
+        }
+
+        $lock = $this->repository->conversionLock($identifier);
+        if (!$lock->get()) {
+            abort(409, 'This Enable Banking import is already being updated.');
+        }
+        try {
+            $importJob = $this->repository->find($identifier);
+            abort_if(Reauthorization::isActive($importJob) || Reauthorization::completed($importJob)
+                || ConversionStatus::CONVERSION_RUNNING === $importJob->conversionStatus->getStatus(),
+                409, 'This Enable Banking import already has an authorization or conversion in progress, or has finished.'
+            );
+
+            return $this->saveConfiguration($request, $importJob);
+        } finally {
+            $lock->release();
+        }
+    }
+
+    private function saveConfiguration(ConfigurationPostRequest $request, ImportJob $importJob): RedirectResponse
+    {
         $configuration = $importJob->getConfiguration();
         $configuration->updateFromRequest($request->getAll());
         $configuration->updateDateRange();
         $importJob->setConfiguration($configuration);
+
+        if (Reauthorization::isRequired($importJob)) {
+            $importJob->refreshInstanceIdentifier();
+            $importJob->setState('is_configured');
+
+            return $this->reauthorization->start($importJob, $request);
+        }
 
         return redirect($this->redirectToNextstep($importJob));
     }
