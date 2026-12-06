@@ -122,6 +122,7 @@ final class SelectionController extends Controller
         Log::debug(sprintf('Now at %s', __METHOD__));
 
         $importJob     = $this->repository->find($identifier);
+        abort_if(null !== $importJob->enableBankingReauthorization, 409, 'Start a new import to change the Enable Banking bank or country.');
         $configuration = $importJob->getConfiguration();
         $values        = $request->getAll();
 

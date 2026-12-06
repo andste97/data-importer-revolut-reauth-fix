@@ -127,6 +127,11 @@
         "map_all_data": {
             "type": "boolean"
         },
+        "enable_banking_reauthorize_before_fetch": {
+            "description": "Require interactive Enable Banking approval immediately before downloading.",
+            "type": "boolean",
+            "default": false
+        },
         "accounts": {
             "anyOf": [
                 {

@@ -50,6 +50,7 @@ use Illuminate\Support\Facades\Storage;
  */
 trait AutoImports
 {
+    private const string INTERACTIVE_APPROVAL_ERROR = 'Reauthorize, then fetch requires interactive bank approval and is not supported in unattended imports. Disable enable_banking_reauthorize_before_fetch or use the web importer.';
     protected array $conversionRateLimits = []; // only conversion can have rate limits.
     protected string $identifier;
     protected array $importerAccounts     = [];
@@ -229,6 +230,11 @@ trait AutoImports
         if (null !== $importJob->getConfiguration()) {
             $configuration = $importJob->getConfiguration();
         }
+        if ($configuration->isEnableBankingReauthorizeBeforeFetch()) {
+            $this->error(self::INTERACTIVE_APPROVAL_ERROR);
+
+            return ExitCode::INTERACTIVE_APPROVAL_REQUIRED->value;
+        }
         $importJob->setConfiguration($configuration);
         $this->importJob  = $importJob;
         $this->repository->saveToDisk($this->importJob);
@@ -378,6 +384,7 @@ trait AutoImports
 
             return;
         }
+
 
         Log::debug('Past error processing for routine manager');
 
@@ -652,6 +659,9 @@ trait AutoImports
         }
         if (null !== $this->importJob->getConfiguration()) {
             $configuration = $this->importJob->getConfiguration();
+        }
+        if ($configuration->isEnableBankingReauthorizeBeforeFetch()) {
+            throw new ImporterErrorException(self::INTERACTIVE_APPROVAL_ERROR);
         }
         $configuration->setFlow($this->importJob->getFlow());
         $this->importJob->setConfiguration($configuration);

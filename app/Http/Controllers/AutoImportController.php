@@ -27,6 +27,7 @@ namespace App\Http\Controllers;
 use App\Console\AutoImports;
 use App\Console\HaveAccess;
 use App\Console\VerifyJSON;
+use App\Enums\ExitCode;
 use App\Exceptions\ImporterErrorException;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
@@ -79,7 +80,10 @@ final class AutoImportController extends Controller
         Log::info(sprintf('[%s] Found %d (importable +) JSON file sets in %s', config('importer.version'), count($files), $directory));
 
         try {
-            $this->importFiles($directory, $files);
+            $result = $this->importFiles($directory, $files);
+            if (in_array(ExitCode::INTERACTIVE_APPROVAL_REQUIRED->value, $result, true)) {
+                return response()->json(['error' => self::INTERACTIVE_APPROVAL_ERROR], 422);
+            }
         } catch (ImporterErrorException $e) {
             Log::error(sprintf('[%s]: %s', config('importer.version'), $e->getMessage()));
 

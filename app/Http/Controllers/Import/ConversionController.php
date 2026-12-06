@@ -26,13 +26,17 @@ namespace App\Http\Controllers\Import;
 
 use App\Exceptions\ImporterErrorException;
 use App\Http\Controllers\Controller;
+use App\Models\ImportJob;
 use App\Repository\ImportJob\ImportJobRepository;
+use App\Services\EnableBanking\Reauthorization;
 use App\Services\Shared\Conversion\ConversionRoutineFactory;
 use App\Services\Shared\Conversion\ConversionStatus;
+use App\Services\Shared\Conversion\ConvertImportJob;
 use Illuminate\Contracts\View\Factory;
 use Illuminate\Contracts\View\View;
 use Illuminate\Foundation\Application;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 
@@ -46,7 +50,7 @@ final class ConversionController extends Controller
     /**
      * StartController constructor.
      */
-    public function __construct()
+    public function __construct(private readonly ConvertImportJob $conversion)
     {
         parent::__construct();
         app('view')->share('pageTitle', 'Importing data...');
@@ -56,23 +60,28 @@ final class ConversionController extends Controller
     /**
      * @throws ImporterErrorException
      */
-    public function index(string $identifier): Application|Factory|View
+    public function index(string $identifier): Application|Factory|View|RedirectResponse
     {
         Log::debug(sprintf('[%s] Now in %s', config('importer.version'), __METHOD__));
         $mainTitle           = 'Convert the data';
         $importJob           = $this->repository->find($identifier);
+        if (Reauthorization::isRequired($importJob)) {
+            if (Reauthorization::completed($importJob)) {
+                return redirect()->route(
+                    'ready_for_submission' === $importJob->getState() ? 'submit-data.index' : ConvertImportJob::nextRoute($importJob),
+                    [$identifier]
+                );
+            }
+
+            return redirect()->route('configure-import.index', [$identifier, 'do_not_skip' => 'true'])
+                ->withErrors(['Save the import configuration and approve fresh Enable Banking authorization to start downloading.']);
+        }
         $configuration       = $importJob->getConfiguration();
         $flow                = $importJob->getFlow();
         $newAccountsToCreate = [];
         // default back to mapping
         $jobBackUrl          = $this->getJobBackUrl($flow, $identifier);
-        $flow                = $importJob->getFlow();
-        $nextUrl             = route('submit-data.index', [$identifier]);
-        // next URL is different when it's not a file flow (in ALL those cases, its mapping)
-        if ('file' !== $flow && $configuration->isMapAllData()) {
-            Log::debug('Will send user to mapping next.');
-            $nextUrl = route('data-mapping.index', [$identifier]);
-        }
+        $nextUrl             = route(ConvertImportJob::nextRoute($importJob), [$identifier]);
 
         // switch based on flow:
         $enabled             = config(sprintf('importer.providers.%s.enabled', $flow));
@@ -109,9 +118,36 @@ final class ConversionController extends Controller
     {
         Log::debug(sprintf('Now at %s', __METHOD__));
         $importJob     = $this->repository->find($identifier);
-        $importJob->refreshInstanceIdentifier(); // to prevent weird overwrites.
+        if ('eb' !== $importJob->getFlow()) {
+            return $this->startConversion($request, $importJob);
+        }
+
+        $lock = $this->repository->conversionLock($identifier);
+        if (!$lock->get()) {
+            return response()->json(['error' => 'This Enable Banking import is already being updated.'], 409);
+        }
+        try {
+            $importJob = $this->repository->find($identifier);
+            if (Reauthorization::isRequired($importJob)) {
+                if (Reauthorization::completed($importJob)) {
+                    return response()->json($importJob->conversionStatus->toArray());
+                }
+
+                return response()->json(['error' => 'Fresh Enable Banking authorization must start this conversion.'], 409);
+            }
+            if (ConversionStatus::CONVERSION_RUNNING === $importJob->conversionStatus->getStatus()) {
+                return response()->json(['error' => 'This Enable Banking conversion is already running.'], 409);
+            }
+
+            return $this->startConversion($request, $importJob);
+        } finally {
+            $lock->release();
+        }
+    }
+
+    private function startConversion(Request $request, ImportJob $importJob): JsonResponse
+    {
         $configuration = $importJob->getConfiguration();
-        $routine       = null;
 
         // Handle new account data for SimpleFIN
         $flow          = $importJob->getFlow();
@@ -140,61 +176,7 @@ final class ConversionController extends Controller
             }
         }
         $importJob->setConfiguration($configuration);
-        $this->repository->saveToDisk($importJob);
-
-        // now create the right class:
-        $flow          = $importJob->getFlow();
-        $enabled       = config(sprintf('importer.providers.%s.enabled', $flow));
-        if (null === $enabled || false === $enabled) {
-            throw new ImporterErrorException(sprintf('[b] Not a supported flow: "%s"', $flow));
-        }
-
-        $importJob->conversionStatus->setStatus(ConversionStatus::CONVERSION_RUNNING);
-        $this->repository->saveToDisk($importJob);
-
-        $factory       = new ConversionRoutineFactory($importJob);
-        $routine       = $factory->createManager();
-
-        try {
-            $transactions = $routine->start();
-        } catch (ImporterErrorException $e) {
-            Log::error(sprintf('[%s]: %s', config('importer.version'), $e->getMessage()));
-            Log::error($e->getTraceAsString());
-
-            $importJob = $routine->getImportJob();
-            $importJob->conversionStatus->setStatus(ConversionStatus::CONVERSION_ERRORED);
-            $this->repository->saveToDisk($importJob);
-
-            return response()->json($importJob->conversionStatus->toArray());
-        }
-
-        Log::debug(sprintf('Conversion routine "%s" was started successfully.', $flow));
-        if (0 === count($transactions)) {
-            // #10590 do not error out if no transactions are found.
-            Log::warning('[b] Zero transactions found during conversion. Will not error out.');
-
-            $importJob->conversionStatus->setStatus(ConversionStatus::CONVERSION_DONE);
-
-            // return response()->json($importJobStatus->toArray());
-        }
-        $importJob     = $routine->getImportJob();
-        Log::debug(sprintf('Conversion routine "%s" yielded %d transaction(s).', $flow, count($transactions)));
-        $importJob->setConvertedTransactions($transactions);
-        $this->repository->saveToDisk($importJob);
-
-        if ('file' !== $flow) {
-            // all other workflows go to mapping (if requested from configuration?)
-            $importJob->setState('configured_and_roles_defined');
-            if (!$configuration->getDoMapping()) {
-                $importJob->setState('ready_for_submission');
-            }
-        }
-        if ('file' === $flow) {
-            $importJob->setState('ready_for_submission');
-        }
-
-        $importJob->conversionStatus->setStatus(ConversionStatus::CONVERSION_DONE);
-        $this->repository->saveToDisk($importJob);
+        $importJob = $this->conversion->run($importJob);
 
         return response()->json($importJob->conversionStatus->toArray());
     }

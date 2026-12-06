@@ -56,7 +56,6 @@ final class Transaction
 
     public static function fromArray(array $array): self
     {
-        Log::debug('Enable Banking transaction from array', $array);
 
         $transaction                            = new self();
         // API may return transaction_id or entry_reference as unique identifier

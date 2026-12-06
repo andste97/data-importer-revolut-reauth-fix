@@ -34,6 +34,29 @@ use Tests\TestCase;
  */
 final class ConfigurationTest extends TestCase
 {
+    public function testEnableBankingReauthorizationDefaultsOffAndRoundTrips(): void
+    {
+        $this->assertFalse(Configuration::fromFile(['version' => 3])->isEnableBankingReauthorizeBeforeFetch());
+        foreach ([true, false] as $enabled) {
+            $configuration = Configuration::fromRequest([
+                'enable_banking_reauthorize_before_fetch' => $enabled,
+                'date' => 'Y-m-d',
+                'default_account' => 42,
+                'delimiter' => 'comma',
+                'rules' => true,
+                'webhooks' => true,
+                'skip_form' => false,
+                'date_not_before' => null,
+                'date_not_after' => null,
+                'ignore_duplicate_lines' => false,
+            ]);
+            $export = $configuration->toArray();
+            $this->assertSame($enabled, $export['enable_banking_reauthorize_before_fetch']);
+            $this->assertSame($enabled, Configuration::fromFile($export)->isEnableBankingReauthorizeBeforeFetch());
+        }
+        $this->assertFalse(Configuration::fromArray(['enable_banking_reauthorize_before_fetch' => 'false'])->isEnableBankingReauthorizeBeforeFetch());
+    }
+
     /**
      * @covers ::setFlow
      */

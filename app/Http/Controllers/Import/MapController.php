@@ -31,6 +31,7 @@ use App\Repository\ImportJob\ImportJobRepository;
 use App\Services\CSV\Mapper\MapperInterface;
 use App\Services\CSV\Mapper\MapperService;
 use App\Services\CSV\Mapper\OpposingAccounts;
+use App\Services\EnableBanking\Reauthorization;
 use Illuminate\Contracts\View\Factory;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -67,6 +68,7 @@ final class MapController extends Controller
         $mainTitle     = 'Map data';
         $subTitle      = 'Map values in file to actual data in Firefly III';
         $importJob     = $this->repository->find($identifier);
+        abort_if(Reauthorization::isRequired($importJob) && !Reauthorization::completed($importJob), 409, 'Complete the Enable Banking download before reviewing mappings.');
         $configuration = $importJob->getConfiguration();
         $data          = [];
         $roles         = [];
@@ -370,6 +372,7 @@ final class MapController extends Controller
         $mapping                 = !is_array($mapping) ? [] : $mapping;
         $data                    = [];
         $importJob               = $this->repository->find($identifier);
+        abort_if(Reauthorization::isRequired($importJob) && !Reauthorization::completed($importJob), 409, 'Complete the Enable Banking download before reviewing mappings.');
         $configuration           = $importJob->getConfiguration();
 
         /*

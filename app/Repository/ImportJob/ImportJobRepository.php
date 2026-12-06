@@ -41,8 +41,10 @@ use GrumpyDictator\FFIIIApiSupport\Exceptions\ApiHttpException;
 use GrumpyDictator\FFIIIApiSupport\Model\Account;
 use GrumpyDictator\FFIIIApiSupport\Request\GetAccountsRequest;
 use GrumpyDictator\FFIIIApiSupport\Response\GetAccountsResponse;
+use Illuminate\Contracts\Cache\Lock;
 use Illuminate\Contracts\Filesystem\Filesystem;
 use Illuminate\Filesystem\LocalFilesystemAdapter;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\MessageBag;
@@ -50,6 +52,11 @@ use Ramsey\Uuid\Uuid;
 
 final class ImportJobRepository
 {
+    public function conversionLock(string $identifier): Lock
+    {
+        return Cache::lock(sprintf('import-job-conversion:%s', $identifier), 120);
+    }
+
     public static function convertString(string $content): string
     {
         $encoding = mb_detect_encoding($content, config('importer.encoding'), true);
@@ -99,8 +106,10 @@ final class ImportJobRepository
                 }
             }
         }
+        if (!$disk->put($path, $importJob->toString())) {
+            throw new ImporterErrorException('Could not write the import job to storage.');
+        }
         Log::debug(sprintf('Saved import job with key "%s" to disk.', $importJob->identifier));
-        $disk->put($path, $importJob->toString());
     }
 
     private function getDisk(): Filesystem|LocalFilesystemAdapter

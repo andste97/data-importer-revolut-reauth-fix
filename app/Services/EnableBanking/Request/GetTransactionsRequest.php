@@ -104,7 +104,6 @@ final class GetTransactionsRequest extends Request
             Log::debug(sprintf('Now running attempt #%d', $count + 1));
             // add continuation_key
             if ('' !== $continuationKey) {
-                Log::debug(sprintf('Have continuation key, add to request: "%s"', $continuationKey));
                 $this->addParameter('continuation_key', $continuationKey);
             }
             // remove if empty:
@@ -115,16 +114,19 @@ final class GetTransactionsRequest extends Request
 
             // do an authenticated get.
             $json            = $this->authenticatedGet();
+            if (!is_array($json['transactions'] ?? null)) {
+                throw new ImporterHttpException('Enable Banking did not return a valid transaction page.');
+            }
             $allJson[]       = $json;
 
             // retrieve new key
-            $continuationKey = (string) $json['continuation_key'];
+            $continuationKey = (string) ($json['continuation_key'] ?? '');
             if ('' === $continuationKey) {
                 Log::debug('Response contains no continuation key, this was the last page.');
                 $haveMorePages = false;
             }
             if ('' !== $continuationKey) {
-                Log::debug(sprintf('Response contains continuation key "%s", will be added to the next request.', $continuationKey));
+                Log::debug('Enable Banking returned another page of transactions.');
             }
             // add found transactions.
             $response->appendResponse($json);

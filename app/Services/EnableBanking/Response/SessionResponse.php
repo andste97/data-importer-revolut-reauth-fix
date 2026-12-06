@@ -34,6 +34,7 @@ final class SessionResponse extends Response
 {
     public array  $accounts   = [];
     public string $aspsp      = '';
+    public string $aspspCountry = '';
     public bool   $authorized = false;
     public string $psuType    = ''; // API: psu_type (personal, business)
     public string $sessionId  = '';
@@ -46,6 +47,7 @@ final class SessionResponse extends Response
         $this->accounts   = $data['accounts'] ?? [];
         // aspsp can be an object with name or a string
         $this->aspsp      = is_array($data['aspsp'] ?? null) ? $data['aspsp']['name'] ?? '' : $data['aspsp'] ?? '';
+        $this->aspspCountry = is_array($data['aspsp'] ?? null) ? $data['aspsp']['country'] ?? '' : '';
         $this->psuType    = $data['psu_type'] ?? '';
         $this->authorized = (bool) ($data['authorized'] ?? false);
         $this->status     = $data['status'] ?? '';
